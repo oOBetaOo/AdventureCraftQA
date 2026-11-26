@@ -1,11 +1,11 @@
-import { cu, jsonError, mapTask, QA_PARENT_ID } from "@/lib/clickup";
+import { cu, isSectionId, jsonError, mapTask } from "@/lib/clickup";
 
 export const dynamic = "force-dynamic";
 
 async function getQASubtask(id: string, markdown = false) {
   const t = await cu<any>(`/task/${encodeURIComponent(id)}${markdown ? "?include_markdown_description=true" : ""}`);
-  if (t.parent !== QA_PARENT_ID) {
-    const err = new Error("This task is not a QA subtask");
+  if (!isSectionId(t.parent)) {
+    const err = new Error("This task is not on the board");
     (err as any).status = 404;
     throw err;
   }
@@ -43,7 +43,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 // PATCH: edit any field of a QA subtask. Only the fields present in the body change.
-// Body: { name?, description?, status?, priority? (1-4 or null), dueDate? (ms or null), assignees? (full new set) }
+// Body: { name?, description?, status?, parentId?, priority? (1-4 or null), dueDate? (ms or null), assignees? (full new set) }
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params;
@@ -57,6 +57,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       update.name = name;
     }
     if (typeof body.status === "string" && body.status) update.status = body.status;
+    // Move to another section (parent task)
+    if (body.parentId !== undefined && body.parentId !== current.parent) {
+      if (!isSectionId(body.parentId)) return jsonError(new Error("Unknown section"), 400);
+      update.parent = body.parentId;
+    }
     if ("priority" in body) update.priority = body.priority ? Number(body.priority) : null;
     if ("dueDate" in body) {
       update.due_date = body.dueDate ? Number(body.dueDate) : null;

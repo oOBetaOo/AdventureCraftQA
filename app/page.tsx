@@ -9,7 +9,9 @@ type Task = {
   priority: string | null; priorityColor: string | null;
   assignees: Person[]; creator: string | null; tags: string[]; url: string;
   dateCreated: number; dateUpdated: number; dueDate: number | null;
+  parentId: string | null;
 };
+type Section = { id: string; name: string; url: string; error: string | null; isDefault: boolean };
 type Status = { status: string; color: string; orderindex: number };
 type Pending = { key: string; file: File; preview: string | null; progress: number; state: "idle" | "up" | "done" | "fail"; error?: string };
 type Attachment = { id: string; title: string; url: string; thumbnail: string | null; extension?: string; mimetype?: string; size?: number };
@@ -23,6 +25,7 @@ const PRIORITIES = [
 ];
 const SMALL_LIMIT = 4 * 1024 * 1024; // above this, go through Vercel Blob
 const REPORTER_KEY = "advc-reporter-id";
+const SECTION_KEY = "advc-section-filter";
 
 /* ---------------- small helpers ---------------- */
 
@@ -368,6 +371,21 @@ function PriorityChips({ value, onChange, disabled }: { value: string; onChange:
   );
 }
 
+function SectionChips({ sections, value, onChange, disabled }: {
+  sections: Section[]; value: string; onChange: (id: string) => void; disabled?: boolean;
+}) {
+  return (
+    <div className="chips" role="radiogroup" aria-label="Section">
+      {sections.map((x) => (
+        <button type="button" key={x.id} className="chip" style={{ paddingLeft: 6 }} role="radio"
+          aria-checked={value === x.id} aria-pressed={value === x.id} onClick={() => onChange(x.id)} disabled={disabled}>
+          <span className="sec-mark" aria-hidden>{x.name.slice(0, 1)}</span>{x.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function useMe(people: Person[]) {
   const [meId, setMeId] = useState<number | null>(null);
   useEffect(() => {
@@ -385,7 +403,13 @@ function useMe(people: Person[]) {
 export default function Page() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [statuses, setStatuses] = useState<Status[]>([]);
-  const [parentUrl, setParentUrl] = useState<string>("");
+  const [sections, setSections] = useState<Section[]>([]);
+  const [defaultSection, setDefaultSection] = useState<string>("");
+  const [sectionF, setSectionFState] = useState<string>("all");
+  const setSectionF = (v: string) => {
+    setSectionFState(v);
+    try { localStorage.setItem(SECTION_KEY, v); } catch {}
+  };
   const [members, setMembers] = useState<Person[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -406,7 +430,8 @@ export default function Page() {
       if (!r.ok) throw new Error(j.error || "Couldn't load the QA subtasks");
       setTasks(j.tasks);
       setStatuses(j.statuses || []);
-      setParentUrl(j.parent?.url || "");
+      setSections(j.sections || []);
+      setDefaultSection(j.defaultSection || "");
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -415,6 +440,7 @@ export default function Page() {
   }, []);
 
   useEffect(() => {
+    try { const v = localStorage.getItem(SECTION_KEY); if (v) setSectionFState(v); } catch {}
     load();
     fetch("/api/members").then((r) => r.json()).then((j) => setMembers(j.members || [])).catch(() => {});
     const t = setInterval(load, 60_000);
@@ -426,6 +452,14 @@ export default function Page() {
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // If a remembered section no longer exists, fall back to everything.
+  const activeSection = sections.find((x) => x.id === sectionF) || null;
+  const scoped = useMemo(
+    () => (activeSection ? tasks.filter((t) => t.parentId === activeSection.id) : tasks),
+    [tasks, activeSection],
+  );
+  const sectionName = (id: string | null) => sections.find((x) => x.id === id)?.name || "";
 
   // People ordered by how often they're assigned on QA, so the regulars are at the top of every dropdown.
   const ranked = useMemo(() => {
@@ -441,31 +475,31 @@ export default function Page() {
   const statusList = useMemo(() => {
     const map = new Map<string, { status: string; color: string; order: number; n: number }>();
     statuses.forEach((s) => map.set(s.status.toLowerCase(), { status: s.status, color: s.color, order: s.orderindex, n: 0 }));
-    tasks.forEach((t) => {
+    scoped.forEach((t) => {
       const k = t.status.toLowerCase();
       if (!map.has(k)) map.set(k, { status: t.status, color: t.statusColor, order: 99, n: 0 });
       map.get(k)!.n++;
     });
     return [...map.values()].sort((a, b) => a.order - b.order);
-  }, [tasks, statuses]);
+  }, [scoped, statuses]);
 
   const people = useMemo(() => {
     const m = new Map<number, Person & { n: number }>();
-    tasks.forEach((t) => t.assignees.forEach((a) => {
+    scoped.forEach((t) => t.assignees.forEach((a) => {
       if (!m.has(a.id)) m.set(a.id, { ...a, n: 0 });
       m.get(a.id)!.n++;
     }));
     return [...m.values()].sort((a, b) => b.n - a.n);
-  }, [tasks]);
+  }, [scoped]);
 
-  const doneCount = tasks.filter((t) => DONE.includes(t.status.toLowerCase())).length;
-  const pct = tasks.length ? Math.round((doneCount / tasks.length) * 100) : 0;
-  const openCount = tasks.length - doneCount;
+  const doneCount = scoped.filter((t) => DONE.includes(t.status.toLowerCase())).length;
+  const pct = scoped.length ? Math.round((doneCount / scoped.length) * 100) : 0;
+  const openCount = scoped.length - doneCount;
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const prioRank = (p: string | null) => ({ urgent: 1, high: 2, normal: 3, low: 4 } as any)[p || ""] || 5;
-    return tasks
+    return scoped
       .filter((t) => {
         const s = t.status.toLowerCase();
         if (statusF === "open" && DONE.includes(s)) return false;
@@ -479,7 +513,7 @@ export default function Page() {
         sort === "priority" ? prioRank(a.priority) - prioRank(b.priority) || b.dateUpdated - a.dateUpdated
         : sort === "created" ? b.dateCreated - a.dateCreated
         : b.dateUpdated - a.dateUpdated);
-  }, [tasks, q, statusF, personF, sort]);
+  }, [scoped, q, statusF, personF, sort]);
 
   const grouped = useMemo(() => {
     const g = new Map<string, Task[]>();
@@ -491,21 +525,21 @@ export default function Page() {
     return statusList.filter((s) => g.has(s.status.toLowerCase())).map((s) => ({ ...s, items: g.get(s.status.toLowerCase())! }));
   }, [filtered, statusList]);
 
-  const unassigned = tasks.filter((t) => !t.assignees.length).length;
+  const unassigned = scoped.filter((t) => !t.assignees.length).length;
 
   return (
     <>
       <header className="top">
         <div className="top-row">
-          <h1 className="brand">ADVC QA<small>QA subtasks · AdventureCraft</small></h1>
+          <h1 className="brand">ADVC QA<small>{activeSection ? activeSection.name : "All sections"} · AdventureCraft</small></h1>
           <div className="spacer" />
-          {parentUrl && <a className="btn" href={parentUrl} target="_blank" rel="noreferrer">Open in ClickUp</a>}
+          {activeSection && <a className="btn" href={activeSection.url} target="_blank" rel="noreferrer">Open in ClickUp</a>}
           <button className="btn" onClick={() => { setLoading(true); load(); }} disabled={loading}>
             {loading ? "Refreshing…" : "Refresh"}
           </button>
           <button className="btn primary" onClick={() => setCreating(true)}>New report</button>
         </div>
-        <div className="xp" aria-label={`${doneCount} of ${tasks.length} completed`}>
+        <div className="xp" aria-label={`${doneCount} of ${scoped.length} completed`}>
           <span className="xp-level">{doneCount}</span>
           <div className="xp-track"><div className="xp-fill" style={{ width: `${pct}%` }} /></div>
           <span className="xp-label">{pct}% completed, {openCount} still open</span>
@@ -514,12 +548,28 @@ export default function Page() {
 
       <div className="shell">
         <aside className="side">
+          {sections.length > 1 && (
+            <>
+              <h2>Section</h2>
+              <button className="fbtn" aria-pressed={!activeSection} onClick={() => setSectionF("all")}>
+                All sections <span className="n">{tasks.length}</span>
+              </button>
+              {sections.map((x) => (
+                <button key={x.id} className="fbtn" aria-pressed={activeSection?.id === x.id} onClick={() => setSectionF(x.id)}
+                  title={x.error ? `Couldn't load: ${x.error}` : undefined}>
+                  <span className="sec-mark" aria-hidden>{x.name.slice(0, 1)}</span>
+                  <span>{x.name}</span>
+                  <span className="n">{x.error ? "!" : tasks.filter((t) => t.parentId === x.id).length}</span>
+                </button>
+              ))}
+            </>
+          )}
           <h2>Status</h2>
           <button className="fbtn" aria-pressed={statusF === "open"} onClick={() => setStatusF("open")}>
             Open <span className="n">{openCount}</span>
           </button>
           <button className="fbtn" aria-pressed={statusF === "all"} onClick={() => setStatusF("all")}>
-            All <span className="n">{tasks.length}</span>
+            All <span className="n">{scoped.length}</span>
           </button>
           {statusList.filter((s) => s.n > 0).map((s) => (
             <button key={s.status} className="fbtn" aria-pressed={statusF === s.status.toLowerCase()} onClick={() => setStatusF(s.status.toLowerCase())}>
@@ -553,6 +603,9 @@ export default function Page() {
           </div>
 
           {error && <div className="err">{error}</div>}
+          {sections.filter((x) => x.error).map((x) => (
+            <div className="err" key={x.id}>Couldn't load {x.name} from ClickUp: {x.error}</div>
+          ))}
           {loading && !tasks.length && <p className="empty">Loading subtasks from ClickUp…</p>}
           {!loading && !error && !filtered.length && (
             <p className="empty">No subtasks match these filters. Change the filters or file a new report.</p>
@@ -572,7 +625,10 @@ export default function Page() {
                   >
                     <div className="row-title">
                       <span className="t">{t.name}</span>
-                      <span className="row-meta">updated {ago(t.dateUpdated)}{t.creator ? `, by ${t.creator}` : ""}</span>
+                      <span className="row-meta">
+                        {!activeSection && sections.length > 1 && <span className="sec-tag">{sectionName(t.parentId)}</span>}
+                        updated {ago(t.dateUpdated)}{t.creator ? `, by ${t.creator}` : ""}
+                      </span>
                     </div>
                     {t.priority ? <span className="prio" style={{ color: t.priorityColor || undefined }}>{t.priority}</span> : <span />}
                     <span className="avatars">{t.assignees.map((a) => <Avatar key={a.id} p={a} />)}</span>
@@ -589,6 +645,7 @@ export default function Page() {
           id={openId}
           people={ranked}
           statuses={statusList}
+          sections={sections}
           onClose={() => setOpenId(null)}
           onUpdated={(t) => {
             setTasks((prev) => prev.map((x) => (x.id === t.id ? { ...x, ...t } : x)));
@@ -604,11 +661,14 @@ export default function Page() {
       {creating && (
         <CreateForm
           people={ranked}
+          sections={sections}
+          initialSection={defaultSection || sections[0]?.id || ""}
           onClose={() => setCreating(false)}
           onCreated={(t, msg) => {
             setTasks((prev) => [t, ...prev.filter((x) => x.id !== t.id)]);
             setFresh(t.id);
             setStatusF("open");
+            if (activeSection && t.parentId !== activeSection.id) setSectionF("all");
             setToast(msg);
             setCreating(false);
             setTimeout(load, 1500);
@@ -622,10 +682,11 @@ export default function Page() {
 
 /* ---------------- detail / edit panel ---------------- */
 
-function Detail({ id, people, statuses, onClose, onUpdated, onDeleted }: {
+function Detail({ id, people, statuses, sections, onClose, onUpdated, onDeleted }: {
   id: string;
   people: Person[];
   statuses: { status: string; color: string }[];
+  sections: Section[];
   onClose: () => void;
   onUpdated: (t: Task) => void;
   onDeleted: (id: string) => void;
@@ -644,6 +705,7 @@ function Detail({ id, people, statuses, onClose, onUpdated, onDeleted }: {
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [status, setStatus] = useState("");
+  const [section, setSection] = useState("");
   const [priority, setPriority] = useState("");
   const [due, setDue] = useState("");
   const [assignees, setAssignees] = useState<number[]>([]);
@@ -655,6 +717,7 @@ function Detail({ id, people, statuses, onClose, onUpdated, onDeleted }: {
     setDesc(parts.body);
     setReporter(parts.reporter);
     setStatus(d.task.status);
+    setSection(d.task.parentId || "");
     setPriority(prioValue(d.task.priority));
     setDue(toDateInput(d.task.dueDate));
     setAssignees(d.task.assignees.map((a) => a.id));
@@ -675,12 +738,13 @@ function Detail({ id, people, statuses, onClose, onUpdated, onDeleted }: {
     if (name.trim() !== t.name) out.name = name;
     if (desc !== splitDescription(data.description || "").body) out.description = joinDescription(desc, reporter);
     if (status.toLowerCase() !== t.status.toLowerCase()) out.status = status;
+    if (section && section !== (t.parentId || "")) out.parentId = section;
     if (priority !== prioValue(t.priority)) out.priority = priority || null;
     if (due !== toDateInput(t.dueDate)) out.dueDate = fromDateInput(due);
     const had = t.assignees.map((a) => a.id).sort().join(",");
     if ([...assignees].sort().join(",") !== had) out.assignees = assignees;
     return out;
-  }, [data, name, desc, status, priority, due, assignees]);
+  }, [data, name, desc, status, section, priority, due, assignees]);
   const pendingFiles = queue.files.filter((f) => f.state !== "done").length;
   const dirty = Object.keys(dirtyFields).length > 0 || pendingFiles > 0;
 
@@ -787,6 +851,13 @@ function Detail({ id, people, statuses, onClose, onUpdated, onDeleted }: {
               </label>
             </div>
 
+            {sections.length > 1 && (
+              <div className="field">
+                <span>Section</span>
+                <SectionChips sections={sections} value={section} onChange={setSection} disabled={busy} />
+              </div>
+            )}
+
             <div className="field">
               <span>Priority</span>
               <PriorityChips value={priority} onChange={setPriority} disabled={busy} />
@@ -852,14 +923,18 @@ function Detail({ id, people, statuses, onClose, onUpdated, onDeleted }: {
 
 /* ---------------- create panel ---------------- */
 
-function CreateForm({ people, onClose, onCreated }: {
+function CreateForm({ people, sections, initialSection, onClose, onCreated }: {
   people: Person[];
+  sections: Section[];
+  initialSection: string;
   onClose: () => void;
   onCreated: (t: Task, msg: string) => void;
 }) {
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [priority, setPriority] = useState("");
+  const [section, setSection] = useState(initialSection);
+  useEffect(() => { if (!section && initialSection) setSection(initialSection); }, [initialSection, section]);
   const [assignees, setAssignees] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -877,11 +952,11 @@ function CreateForm({ people, onClose, onCreated }: {
       const r = await fetch("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, description: desc, priority: priority || undefined, assignees, reporter: me.username }),
+        body: JSON.stringify({ name, description: desc, priority: priority || undefined, assignees, reporter: me.username, parentId: section || undefined }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Couldn't create the subtask");
-      const task: Task = j.task;
+      const task: Task = { ...j.task, parentId: j.task.parentId || section || null };
       const n = queue.files.length;
       const failed = await queue.uploadAll(task.id);
       if (failed) {
@@ -903,7 +978,7 @@ function CreateForm({ people, onClose, onCreated }: {
       <aside className="drawer" role="dialog" aria-modal="true" aria-label="New report">
         <button className="btn close" onClick={onClose} disabled={busy}>Close</button>
         <h2>New report</h2>
-        <p className="hint">Creates a QA subtask on ClickUp, with its attachments.</p>
+        <p className="hint">Creates a subtask on ClickUp under the section you pick, with its attachments.</p>
         <form onSubmit={submit}>
           <label className="field">
             <span>Title</span>
@@ -926,6 +1001,12 @@ function CreateForm({ people, onClose, onCreated }: {
               <AssigneeField people={people} value={assignees} onChange={setAssignees} me={me} disabled={busy} />
             </div>
           </div>
+          {sections.length > 1 && (
+            <div className="field">
+              <span>Section</span>
+              <SectionChips sections={sections} value={section} onChange={setSection} disabled={busy} />
+            </div>
+          )}
           <div className="field">
             <span>Priority</span>
             <PriorityChips value={priority} onChange={setPriority} disabled={busy} />

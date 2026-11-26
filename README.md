@@ -1,8 +1,13 @@
 # ADVC QA
 
-Web app to browse the QA subtasks of **AdventureCraft › ADVC - What's Left? › QA** on ClickUp
-and to file new ones (with screenshots and videos). Every new report is created directly on
-ClickUp as a subtask of QA, so ClickUp stays the single source of truth.
+Web app to browse and file AdventureCraft reports on ClickUp. It shows the subtasks of two
+parent tasks in **AdventureCraft › ADVC - What's Left?** ("sections"):
+
+- **Cleaning and Polishing** (`86ca5txvu`): new reports go here by default
+- **QA** (`123n15he40e`)
+
+Every report is created directly on ClickUp as a subtask of the chosen section, so ClickUp
+stays the single source of truth. A task can be moved between sections from its edit panel.
 
 ## Features
 
@@ -21,7 +26,8 @@ ClickUp as a subtask of QA, so ClickUp stays the single source of truth.
 | `CLICKUP_API_TOKEN` | yes | Personal ClickUp token (ClickUp › Settings › Apps › API Token, starts with `pk_`) |
 | `APP_PASSWORD` | recommended | Shared team password. Without it anyone with the link can create tasks |
 | `BLOB_READ_WRITE_TOKEN` | for videos over 4 MB | Set automatically when you connect a Vercel Blob store to the project |
-| `QA_PARENT_TASK_ID` | no | Defaults to `123n15he40e` (QA) |
+| `QA_SECTIONS` | no | Parent tasks shown, as `id:Name,id:Name`. Defaults to `86ca5txvu:Cleaning and Polishing,123n15he40e:QA` |
+| `QA_DEFAULT_SECTION` | no | Where new reports go. Defaults to the first section |
 | `QA_LIST_ID` | no | Defaults to `901523125199` (ADVC - What's Left?) |
 
 The token stays on the server: the browser only calls the app's own `/api/*` routes.

@@ -1,12 +1,12 @@
 import { del } from "@vercel/blob";
-import { CLICKUP_API, cu, jsonError, QA_PARENT_ID } from "@/lib/clickup";
+import { CLICKUP_API, cu, isSectionId, jsonError } from "@/lib/clickup";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 async function assertQASubtask(id: string) {
   const t = await cu<any>(`/task/${encodeURIComponent(id)}`);
-  if (t.parent !== QA_PARENT_ID) throw new Error("This task is not a QA subtask");
+  if (!isSectionId(t.parent)) throw new Error("This task is not on the board");
 }
 
 async function sendToClickUp(id: string, file: Blob, filename: string) {

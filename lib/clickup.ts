@@ -3,8 +3,24 @@
 
 export const CLICKUP_API = "https://api.clickup.com/api/v2";
 
-// Adventurecraft › ADVC - What's Left? › QA
-export const QA_PARENT_ID = process.env.QA_PARENT_TASK_ID || "123n15he40e";
+// Sections = parent tasks in Adventurecraft › ADVC - What's Left? whose subtasks the board shows.
+// Override with QA_SECTIONS="id:Name,id:Name" (the first one is where new reports go by default).
+export type Section = { id: string; name: string };
+export const SECTIONS: Section[] = (
+  process.env.QA_SECTIONS ||
+  "86ca5txvu:Cleaning and Polishing,123n15he40e:QA"
+)
+  .split(",")
+  .map((x) => x.trim())
+  .filter(Boolean)
+  .map((x) => {
+    const i = x.indexOf(":");
+    return i > 0 ? { id: x.slice(0, i).trim(), name: x.slice(i + 1).trim() } : { id: x, name: x };
+  });
+export const DEFAULT_SECTION_ID = process.env.QA_DEFAULT_SECTION || SECTIONS[0].id;
+export const SECTION_IDS = new Set(SECTIONS.map((s) => s.id));
+export const isSectionId = (id: unknown) => typeof id === "string" && SECTION_IDS.has(id);
+
 export const QA_LIST_ID = process.env.QA_LIST_ID || "901523125199";
 
 function token(): string {
@@ -43,6 +59,7 @@ export type QATask = {
   dateCreated: number;
   dateUpdated: number;
   dueDate: number | null;
+  parentId: string | null;
 };
 
 export function mapTask(t: any): QATask {
@@ -67,6 +84,7 @@ export function mapTask(t: any): QATask {
     dateCreated: Number(t.date_created) || 0,
     dateUpdated: Number(t.date_updated) || 0,
     dueDate: t.due_date ? Number(t.due_date) : null,
+    parentId: t.parent ?? null,
   };
 }
 
